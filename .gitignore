@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+pytest-cache-files-*/
+.streamlit/
+.venv/
+*.pyc
+reports/*.csv
+reports/figures/
