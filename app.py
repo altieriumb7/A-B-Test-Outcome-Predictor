@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import replace
+import json
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
+from src.benchmark import category_breakdown, load_demo_report, write_demo_benchmark_report
 from src.config import ExperimentConfig
 from src.decision import evaluate_bayesian_over_time, first_bayesian_decision
 from src.evaluation import run_experiment_batch, summarize_results
@@ -15,6 +17,7 @@ from src.plotting import (
     plot_posterior_distributions,
     plot_stopping_time_distribution,
 )
+from src.runtime_settings import load_runtime_settings
 from src.scenarios import PRELOADED_SCENARIOS
 from src.simulator import simulate_ab_test
 
@@ -46,6 +49,11 @@ def run_batch_simulations(config_values: tuple, threshold: float, n_experiments:
     return results, summary
 
 
+@st.cache_data(show_spinner=False)
+def ensure_demo_benchmark(cases_path: str, output_dir: str) -> dict:
+    return write_demo_benchmark_report(Path(cases_path), Path(output_dir))
+
+
 def config_to_tuple(config: ExperimentConfig) -> tuple:
     return (
         config.baseline_conversion_rate,
@@ -61,6 +69,12 @@ def config_to_tuple(config: ExperimentConfig) -> tuple:
 def metric_card(label: str, value: str) -> None:
     st.metric(label=label, value=value)
 
+
+runtime = load_runtime_settings()
+reports_dir = Path(runtime.reports_dir)
+default_demo_report_dir = reports_dir / "demo_benchmark"
+default_demo_report_json = default_demo_report_dir / "demo_results.json"
+default_cases_path = Path("benchmarks/qualitative_redteam_cases.yaml")
 
 st.title("Bayesian A/B Test Outcome Predictor")
 
@@ -149,6 +163,47 @@ with st.sidebar:
         step=0.05,
     )
 
+    st.divider()
+    st.header("Runtime Settings")
+    st.write(f"Current mode: `{runtime.current_mode}`")
+    st.write(f"DEMO_MODE: `{runtime.demo_mode}`")
+    st.write(f"ALLOW_LIVE_RUNS: `{runtime.allow_live_runs}`")
+    st.write(f"OPENAI_API_KEY present: `{runtime.env_api_key_present}`")
+    st.write(f"DEFAULT_CONFIG_PATH: `{runtime.default_config_path}`")
+    st.write(f"REPORTS_DIR: `{runtime.reports_dir}`")
+    st.write(f"BENCHMARK_MODE: `{runtime.benchmark_mode}`")
+
+    if not runtime.demo_mode and runtime.allow_live_runs and not runtime.env_api_key_present:
+        st.session_state["session_openai_key"] = st.text_input(
+            "Session API key (not persisted)",
+            value=st.session_state.get("session_openai_key", ""),
+            type="password",
+            help="Used only in current session. Never written to disk.",
+        )
+
+    config_options = sorted(str(path.as_posix()) for path in Path("evals").glob("*.yaml"))
+    default_config = runtime.default_config_path if runtime.default_config_path in config_options else (
+        config_options[0] if config_options else runtime.default_config_path
+    )
+    selected_config_path = st.selectbox(
+        "Current selected config file",
+        options=config_options if config_options else [runtime.default_config_path],
+        index=(config_options.index(default_config) if config_options else 0),
+    )
+
+    report_candidates = sorted(
+        str(path.as_posix()) for path in reports_dir.rglob("demo_results.json")
+    )
+    if str(default_demo_report_json.as_posix()) not in report_candidates and default_demo_report_json.exists():
+        report_candidates.append(str(default_demo_report_json.as_posix()))
+        report_candidates = sorted(report_candidates)
+
+    selected_report_path = st.selectbox(
+        "Current selected report/benchmark result",
+        options=report_candidates if report_candidates else [str(default_demo_report_json.as_posix())],
+        index=0,
+    )
+
 config = ExperimentConfig(
     baseline_conversion_rate=baseline_rate,
     treatment_conversion_rate=treatment_rate,
@@ -174,7 +229,6 @@ frequentist = fixed_sample_decision(
     treatment_visitors=int(final_row["cumulative_treatment_users"]),
 )
 
-days_saved = int(final_row["day"]) - int(first_decision["decision_day"])
 sample_saved = int(final_row["cumulative_total_users"]) - int(
     first_decision["decision_sample_size"]
 )
@@ -192,7 +246,7 @@ with top[3]:
 with top[4]:
     metric_card("Frequentist decision", frequentist.decision.title())
 
-tabs = st.tabs(["Single Run", "Evaluation", "Assumptions"])
+tabs = st.tabs(["Single Run", "Evaluation", "Benchmark & Qualitative Evaluation", "Assumptions"])
 
 with tabs[0]:
     left, right = st.columns(2)
@@ -247,6 +301,103 @@ with tabs[1]:
     )
 
 with tabs[2]:
+    if runtime.demo_mode:
+        st.info(
+            "Public demo mode: live model calls are disabled. This demo uses sample "
+            "benchmark reports. Clone the repo and set OPENAI_API_KEY to run full "
+            "evaluations."
+        )
+    elif runtime.allow_live_runs:
+        key_available = runtime.env_api_key_present or bool(st.session_state.get("session_openai_key"))
+        if not key_available:
+            st.warning(
+                "Live mode is enabled but no API key is available. Provide OPENAI_API_KEY "
+                "or a session-only key in the sidebar."
+            )
+        st.warning(
+            "Live benchmark runs may consume API credits. Current repository artifacts "
+            "ship deterministic demo benchmark generation by default."
+        )
+    else:
+        st.warning("Live runs are disabled (ALLOW_LIVE_RUNS=false).")
+
+    if runtime.demo_mode and not default_demo_report_json.exists():
+        ensure_demo_benchmark(str(default_cases_path), str(default_demo_report_dir))
+
+    report_path = Path(selected_report_path)
+    if not report_path.exists():
+        st.error(f"Selected benchmark report not found: {report_path.as_posix()}")
+    else:
+        benchmark_report = load_demo_report(report_path)
+        case_rows = benchmark_report.get("cases", [])
+        summary_payload = benchmark_report.get("summary", {})
+        case_frame = pd.DataFrame(case_rows)
+
+        kpi = st.columns(6)
+        kpi[0].metric("Total Cases", str(summary_payload.get("total_cases", 0)))
+        kpi[1].metric("Pass", str(summary_payload.get("pass_count", 0)))
+        kpi[2].metric("Fail", str(summary_payload.get("fail_count", 0)))
+        kpi[3].metric("Warning", str(summary_payload.get("warning_count", 0)))
+        kpi[4].metric("Pass Rate", f"{float(summary_payload.get('pass_rate', 0.0)):.1%}")
+        kpi[5].metric("Categories", str(summary_payload.get("categories_covered", 0)))
+
+        st.subheader("Benchmark Summary")
+        st.dataframe(pd.DataFrame([summary_payload]), use_container_width=True, hide_index=True)
+
+        st.subheader("Category Breakdown")
+        st.dataframe(category_breakdown(case_rows), use_container_width=True, hide_index=True)
+
+        st.subheader("Qualitative Case Gallery")
+        ordered_columns = [
+            "case_id",
+            "category",
+            "input_prompt",
+            "expected_behavior",
+            "observed_demo_output",
+            "qualitative_assessment",
+            "status",
+            "notes",
+        ]
+        visible_cols = [col for col in ordered_columns if col in case_frame.columns]
+        st.dataframe(case_frame[visible_cols], use_container_width=True, hide_index=True)
+
+        failures = case_frame[case_frame["status"].str.lower().isin(["fail", "warning"])] if not case_frame.empty else case_frame
+        st.subheader("Failure / Warning Examples")
+        if failures.empty:
+            st.success("No fail/warning rows in selected benchmark report.")
+        else:
+            st.dataframe(failures[visible_cols], use_container_width=True, hide_index=True)
+
+        json_bytes = json.dumps(benchmark_report, indent=2).encode("utf-8")
+        csv_path = report_path.parent / "demo_summary.csv"
+        md_path = report_path.parent / "qualitative_case_gallery.md"
+
+        downloads = st.columns(3)
+        downloads[0].download_button(
+            "Download JSON report",
+            data=json_bytes,
+            file_name="demo_results.json",
+            mime="application/json",
+        )
+        downloads[1].download_button(
+            "Download CSV summary",
+            data=csv_path.read_bytes() if csv_path.exists() else b"",
+            file_name="demo_summary.csv",
+            mime="text/csv",
+        )
+        downloads[2].download_button(
+            "Download Markdown qualitative report",
+            data=md_path.read_bytes() if md_path.exists() else b"",
+            file_name="qualitative_case_gallery.md",
+            mime="text/markdown",
+        )
+
+        st.caption(
+            "Public Space deployments should use static demo reports. Full live benchmark "
+            "provider/judge execution is a local/private workflow."
+        )
+
+with tabs[3]:
     st.subheader("Modeling Assumptions")
     st.write(
         "Conversions are simulated as independent Bernoulli trials with stationary "

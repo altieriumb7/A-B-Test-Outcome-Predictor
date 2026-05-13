@@ -1,0 +1,15 @@
+.git
+.venv
+__pycache__
+.pytest_cache
+pytest-cache-files-*
+.streamlit
+.env
+*.log
+*.tmp
+data
+reports/*
+!reports/demo_benchmark/
+!reports/demo_benchmark/**
+*.pyc
+tmp*

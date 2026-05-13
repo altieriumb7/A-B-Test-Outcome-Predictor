@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
+import matplotlib
 import numpy as np
 import pandas as pd
 
 from src.bayesian import beta_pdf_grid, beta_posterior
+
+
+# Use a non-interactive backend so CLI scripts work in headless environments.
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 
 def plot_posterior_distributions(

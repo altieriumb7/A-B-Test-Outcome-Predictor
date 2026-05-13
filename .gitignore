@@ -6,3 +6,8 @@ pytest-cache-files-*/
 *.pyc
 reports/*.csv
 reports/figures/
+streamlit.log
+streamlit.err
+.env
+tmp*
+reports/_*

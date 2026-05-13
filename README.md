@@ -1,165 +1,121 @@
-# Bayesian A/B Test Outcome Predictor
+---
+title: LLM Red Team Evaluation Dashboard
+emoji: 🧪
+colorFrom: red
+colorTo: gray
+sdk: docker
+app_port: 8501
+pinned: false
+---
 
-Portfolio-quality simulation project for comparing a Bayesian early-stopping
-A/B testing workflow against a fixed-sample frequentist baseline.
+# LLM Red Team Evaluation Dashboard
 
-The project simulates conversion experiments, updates a Beta-Binomial posterior
-over time, estimates `P(treatment > control)`, applies a configurable early
-stopping rule, and compares the resulting decisions with a classical
-fixed-sample two-proportion z-test.
+Deployable Streamlit dashboard with:
+- existing Bayesian A/B simulation analytics
+- additive qualitative red-team benchmark demo layer for portfolio use
 
-## Project Structure
+This repository ships **safe public demo mode by default** (`DEMO_MODE=true`).
 
-```text
-data/                         # Reserved for local data artifacts
-reports/                      # Generated evaluation reports and figures
-src/
-  bayesian.py                 # Beta-Binomial posterior and probability logic
-  config.py                   # Experiment configuration validation
-  decision.py                 # Bayesian stopping rule and decision history
-  evaluation.py               # Batch simulation and metrics
-  evaluate_ab_predictor.py    # Reproducible evaluation script
-  frequentist.py              # Fixed-sample two-proportion z-test
-  plotting.py                 # Matplotlib visualizations
-  scenarios.py                # Preloaded dashboard/evaluation scenarios
-  simulate_experiments.py     # Reproducible single-experiment script
-  simulator.py                # Configurable A/B test simulator
-tests/                        # Unit tests
-app.py                        # Streamlit dashboard
-requirements.txt
-```
+## Live Demo (Hugging Face Spaces)
 
-## Methodology
+Use Docker SDK. Public Space should run with:
+- `DEMO_MODE=true`
+- `ALLOW_LIVE_RUNS=false`
 
-Each experiment is simulated as daily Bernoulli conversion traffic for control
-and treatment. The simulator supports:
+In this mode, the dashboard loads deterministic benchmark artifacts from
+`reports/demo_benchmark` and does not require `OPENAI_API_KEY`.
 
-- baseline conversion rate
-- treatment conversion rate or relative treatment lift
-- maximum sample size
-- daily users
-- traffic split
-- random seed
+## Safe Public Demo Behavior
 
-The Bayesian model uses independent `Beta(1, 1)` priors for control and
-treatment conversion rates. After each simulated day, the posterior is updated
-with cumulative conversions and visitors. The decision rule is symmetric:
+- Live model calls are disabled by default.
+- API keys are never committed.
+- If a session key is entered in the UI, it remains session-only.
+- Demo artifacts are static and clearly labeled as sample/demo.
 
-- stop for treatment when `P(treatment > control) >= threshold`
-- stop for control when `P(treatment > control) <= 1 - threshold`
-- otherwise continue until the fixed-sample horizon
-
-The frequentist comparison is a pooled two-proportion z-test evaluated only at
-the planned maximum sample size with `alpha = 0.05`.
-
-## Evaluation Metrics
-
-The evaluation script reports:
-
-- average time-to-decision
-- average sample size used
-- average sample size saved
-- percent sample size saved
-- false positive rate
-- false negative rate
-- probability of correct decision
-- treatment/control/inconclusive decision rates
-
-False positives are defined as selecting treatment when the true treatment lift
-is zero or negative. False negatives are defined as failing to select treatment
-when the true treatment lift is positive.
-
-## Setup
+## Local Setup
 
 ```bash
 python -m venv .venv
+# Windows
 .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-On macOS/Linux, activate with:
-
-```bash
+# macOS/Linux
 source .venv/bin/activate
-```
-
-## Usage
-
-Run a single simulated experiment and save daily data plus plots:
-
-```bash
-python -m src.simulate_experiments
-```
-
-Run the batch evaluation across the preloaded scenarios:
-
-```bash
-python -m src.evaluate_ab_predictor
-```
-
-Launch the interactive dashboard:
-
-```bash
+python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Run tests:
+## Docker Setup
 
 ```bash
-pytest
+docker build -t llm-redteam .
+docker run --rm -p 8501:8501 --env-file .env llm-redteam
 ```
 
-## Dashboard
+## Hugging Face Spaces Deployment
 
-The Streamlit dashboard includes at least three preloaded scenarios:
+1. Create a new Space.
+2. Select SDK: `Docker`.
+3. Push repository contents.
+4. Set Variables:
+   - `DEMO_MODE=true`
+   - `ALLOW_LIVE_RUNS=false`
+   - `DEFAULT_CONFIG_PATH=evals/config.yaml`
+   - `REPORTS_DIR=reports`
+   - `BENCHMARK_MODE=demo`
+5. Optional Secret:
+   - `OPENAI_API_KEY`
 
-- moderate positive lift
-- no true lift
-- negative treatment effect
+Notes:
+- HF free storage is ephemeral.
+- Runtime-generated files under `REPORTS_DIR` are not guaranteed persistent.
 
-It allows configuration of baseline conversion rate, treatment rate or lift,
-daily traffic, maximum sample size, Bayesian stopping threshold, random seed,
-traffic split, and number of Monte Carlo simulations for the stopping-time
-distribution.
+## Benchmark
 
-The dashboard shows posterior distributions, cumulative conversion rates,
-Bayesian decision over time, probability that treatment is better, estimated
-time/sample saved, fixed-sample frequentist comparison, stopping-time
-distribution, and a summary metrics table.
+Deterministic demo benchmark:
+- Cases: `benchmarks/qualitative_redteam_cases.yaml`
+- Generator: `python -m src.generate_demo_benchmark`
+- Config-driven runner: `python -m src.run_redteam --config evals/config.yaml`
 
-## Results
+Generated artifacts:
+- `reports/demo_benchmark/demo_results.json`
+- `reports/demo_benchmark/demo_summary.csv`
+- `reports/demo_benchmark/qualitative_case_gallery.md`
+- `reports/demo_benchmark/category_breakdown.csv`
 
-Results are intentionally generated from the configured simulation rather than
-claimed as a universal benchmark. Run:
+Metrics shown:
+- total cases
+- pass / fail / warning counts
+- pass rate
+- category coverage
 
-```bash
-python -m src.evaluate_ab_predictor
-```
+## Live Benchmark / Full Evaluation
 
-The command writes:
+Current artifact-backed implementation provides deterministic demo benchmark
+generation. Full external-provider live red-team execution is intentionally not
+enabled by default and should be implemented only in trusted/private environments.
 
-- `reports/evaluation_report.md`
-- `reports/evaluation_summary.csv`
-- `reports/simulation_results.csv`
-- stopping-time distribution plots under `reports/figures/`
+If you extend live provider execution locally:
+- set `DEMO_MODE=false`
+- set `ALLOW_LIVE_RUNS=true`
+- set `OPENAI_API_KEY` (secret, never commit)
 
-Interpret the generated results as scenario-specific. A threshold, effect size,
-traffic volume, and random seed can materially change whether early stopping
-saves sample size, increases inconclusive decisions, or changes error rates.
+## Security
 
-## Assumptions And Limitations
+- No public API keys.
+- Demo mode by default.
+- Session-entered key is not persisted to disk by this app.
 
-- Conversions are independent Bernoulli trials.
-- Conversion rates are stationary during each simulated experiment.
-- No seasonality, novelty effects, delayed conversions, bot traffic, or segment
-  heterogeneity are modeled.
-- The default Bayesian prior is weak and simple, not elicited from domain data.
-- The fixed-sample frequentist baseline is intentionally simple and does not
-  include sequential corrections or alpha-spending.
-- Bayesian early stopping is not always better than classical A/B testing. It
-  can reduce sample usage in some scenarios, but it can also stop on noisy early
-  evidence, especially with low traffic, small effects, or an aggressive
-  stopping threshold.
+## Limitations
 
-Use the simulation framework to study these tradeoffs before applying an early
-stopping rule to production experiments.
+- Public demo results are illustrative and static.
+- HF free storage is ephemeral.
+- Existing quantitative simulation functionality (A/B testing) and qualitative
+  benchmark demo layer are both present; they are separate flows.
+
+## CV / Portfolio Positioning
+
+This project demonstrates:
+- deployable Streamlit + Docker packaging for HF Spaces
+- safe public demo controls for AI evaluation UX
+- deterministic qualitative benchmark reporting
+- reproducibility-oriented documentation and test coverage

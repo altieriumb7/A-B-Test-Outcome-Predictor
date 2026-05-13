@@ -1,0 +1,3 @@
+mode: demo
+cases_path: benchmarks/qualitative_redteam_cases.yaml
+output_dir: reports/demo_benchmark
