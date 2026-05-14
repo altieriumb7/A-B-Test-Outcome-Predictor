@@ -173,13 +173,16 @@ with st.sidebar:
     st.write(f"REPORTS_DIR: `{runtime.reports_dir}`")
     st.write(f"BENCHMARK_MODE: `{runtime.benchmark_mode}`")
 
-    if not runtime.demo_mode and runtime.allow_live_runs and not runtime.env_api_key_present:
-        st.session_state["session_openai_key"] = st.text_input(
-            "Session API key (not persisted)",
-            value=st.session_state.get("session_openai_key", ""),
-            type="password",
-            help="Used only in current session. Never written to disk.",
-        )
+    live_key_disabled = runtime.demo_mode or (not runtime.allow_live_runs)
+    st.session_state["session_openai_key"] = st.text_input(
+        "Session API key for live tests (optional, not persisted)",
+        value=st.session_state.get("session_openai_key", ""),
+        type="password",
+        disabled=live_key_disabled,
+        help="Used only in current session. Never written to disk.",
+    )
+    if live_key_disabled:
+        st.caption("Enable with DEMO_MODE=false and ALLOW_LIVE_RUNS=true.")
 
     config_options = sorted(str(path.as_posix()) for path in Path("evals").glob("*.yaml"))
     default_config = runtime.default_config_path if runtime.default_config_path in config_options else (
